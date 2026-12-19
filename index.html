@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>概率茶铺 · 泊松客流与备货决策</title>
+  <meta name="description" content="概率论与随机过程 PBL 网页游戏：用泊松过程模拟奶茶店客流，在平均需求 100 杯时做出最优备货决策。">
+  <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand" data-nav="home" role="button" tabindex="0">
+      <span class="brand-icon">🍵</span>
+      <span class="brand-text"><strong>概率茶铺</strong><small>PROBABILITY TEA HOUSE</small></span>
+    </div>
+    <nav class="nav" aria-label="主导航">
+      <button class="nav-btn active" data-nav="home">🏠 首页</button>
+      <button class="nav-btn" data-nav="decision">📅 七天挑战</button>
+      <button class="nav-btn" data-nav="lab">🔬 概率实验室</button>
+      <button class="nav-btn" data-nav="class">📖 概率小课堂</button>
+    </nav>
+    <div class="wallet"><span>💰 资金</span><strong id="walletAmount">¥2,000</strong></div>
+  </header>
+
+  <main>
+    <!-- 首页 -->
+    <section class="page active" id="page-home">
+      <div class="hero card">
+        <div class="hero-content">
+          <div class="eyebrow">概率论与随机过程 · PBL 项目</div>
+          <h1>平均每天 100 杯，<br><em>备 100 杯够吗？</em></h1>
+          <p class="hero-desc">你是校园奶茶店「概率茶铺」的店长。连续经营七天，每天开店前预测缺货风险、决定备货量，打烊后用同一批订单复盘——看看概率论怎样帮你做出更好的决策。</p>
+          <div class="hero-actions">
+            <button class="btn primary" id="btnStart" data-nav="decision">开始七天挑战 →</button>
+            <button class="btn ghost" data-nav="lab">进入概率实验室</button>
+          </div>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="shop-illustration">
+            <div class="shop-sign">概率茶铺</div>
+            <div class="shop-awning"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="shop-body">
+              <div class="shop-window"><div class="cup c1">🧋</div><div class="cup c2">🍵</div><div class="cup c3">🧋</div></div>
+              <div class="shop-door">营业中</div>
+            </div>
+            <div class="shop-plant">🌿</div>
+            <div class="shop-counter"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stat-row">
+        <div class="stat-card card"><span class="stat-icon">📆</span><div><small>当前进度</small><strong id="homeDay">第 1 天 / 共 7 天</strong></div></div>
+        <div class="stat-card card"><span class="stat-icon">💵</span><div><small>累计利润</small><strong id="homeProfit">¥0</strong></div></div>
+        <div class="stat-card card"><span class="stat-icon">🎯</span><div><small>最佳单日利润</small><strong id="homeBest">¥0</strong></div></div>
+        <div class="stat-card card"><span class="stat-icon">📉</span><div><small>平均缺货率</small><strong id="homeRisk">—</strong></div></div>
+      </div>
+
+      <div class="section-title"><h2>你将经历什么</h2><p>每一天对应一个概率论问题</p></div>
+      <div class="feature-grid">
+        <div class="feature card"><span class="feature-num">01</span><h3>预测与备货</h3><p>看清到达率与购买规则，用滑块决定备货量，并写下你估计的缺货概率。</p></div>
+        <div class="feature card"><span class="feature-num">02</span><h3>看得见的客流</h3><p>顾客按指数间隔到店，气泡显示购买杯数。库存、营业额与到达批次实时画成阶梯图。</p></div>
+        <div class="feature card"><span class="feature-num">03</span><h3>同均值反例</h3><p>单人、固定双人、随机团购的平均需求都是 100 杯，缺货风险却完全不同。</p></div>
+        <div class="feature card"><span class="feature-num">04</span><h3>重复实验</h3><p>模拟一万天，比较"利润最大"与"风险最低"两种备货目标，验证理论分布。</p></div>
+      </div>
+
+      <div class="card history-card">
+        <div class="card-head"><h3>📜 经营日志</h3><button class="btn tiny ghost" id="btnReset">重置存档</button></div>
+        <div id="historyList" class="history-list"><p class="muted">还没有经营记录，开始第一天吧。</p></div>
+      </div>
+    </section>
+
+    <!-- 备货决策 -->
+    <section class="page" id="page-decision">
+      <div class="card day-banner">
+        <div><div class="eyebrow" id="dayLabel">DAY 1 / 7</div><h2 id="dayTitle">按均值备货够吗？</h2><p id="dayHint">每小时平均 10 批、每批 1 杯。</p></div>
+        <div class="day-badge" id="dayBadge">🍵</div>
+      </div>
+
+      <div class="decision-grid">
+        <div class="card decision-main">
+          <h3>① 今日客流参数（公开信息）</h3>
+          <div class="param-row" id="paramRow"></div>
+          <div class="theory-box" id="theoryPreview"></div>
+
+          <h3>② 决定备货量</h3>
+          <div class="slider-head"><label for="stockSlider">备货量 C</label><output id="stockOut">100 杯</output></div>
+          <input type="range" id="stockSlider" min="0" max="250" step="1" value="100">
+          <div class="slider-scale"><span>0</span><span>50</span><span>100</span><span>150</span><span>200</span><span>250</span></div>
+          <div class="quick-picks"><button data-stock="100">100 杯（均值）</button><button data-stock="117">117 杯（单人 5%）</button><button data-stock="124">124 杯（双人 5%）</button><button data-stock="150">150 杯</button></div>
+
+          <h3>③ 写下你的预测</h3>
+          <p class="muted small">今天实际需求超过备货量的概率大约是多少？填入 0–100 的数字。预测会保存在经营日志中，结算时揭晓答案。</p>
+          <div class="forecast-row"><input type="number" id="forecastInput" min="0" max="100" step="1" placeholder="例如 30" value="30"><span>%</span><span class="forecast-hint">你的估计：缺货概率</span></div>
+
+          <div class="cost-summary">
+            <div><small>原料成本（¥5 × C）</small><strong id="costPreview">¥500</strong></div>
+            <div><small>扣款后余额</small><strong id="balancePreview">¥1,500</strong></div>
+            <div><small>若全部售完的利润</small><strong id="profitPreview">¥700</strong></div>
+          </div>
+          <button class="btn primary wide" id="btnOpenShop">确认备货，开门营业 →</button>
+        </div>
+
+        <aside class="card decision-side">
+          <h3>📐 决策提示</h3>
+          <div id="modeSwitch" class="mode-switch" hidden>
+            <p class="small">今天要比较两种客流模型：</p>
+            <button class="mode-btn active" data-mode="single">单人购买 λ=10</button>
+            <button class="mode-btn" data-mode="pair">固定双人 λ=5</button>
+          </div>
+          <div class="tip-block">
+            <h4>利润公式</h4>
+            <p>利润 = 12 × min(D, C) − 5 × C</p>
+            <p class="small">D 为实际需求，C 为备货量。只有 D &gt; C 才算缺货，D = C 恰好售罄。</p>
+          </div>
+          <div class="tip-block">
+            <h4>风险公式</h4>
+            <p>P(缺货) = P(D &gt; C) = 1 − F(C)</p>
+            <p class="small">单人：D ~ Poisson(100)。双人：D = 2M，M ~ Poisson(50)。</p>
+          </div>
+          <div class="tip-block">
+            <h4>本日挑战</h4>
+            <p id="challengeText">先凭直觉选一个备货量，看看会发生什么。</p>
+          </div>
+          <button class="btn ghost wide small-btn" data-nav="class">回顾概率小课堂</button>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 实时营业 -->
+    <section class="page" id="page-business">
+      <div class="business-layout">
+        <div class="card scene-card">
+          <div class="scene-head"><h3>🍵 营业现场</h3><span id="clock" class="clock">10:00</span></div>
+          <canvas id="shopCanvas" width="900" height="430"></canvas>
+          <div class="controls">
+            <button class="btn ghost" id="btnPause">⏸ 暂停</button>
+            <button class="btn ghost speed-btn active" data-speed="1">1×</button>
+            <button class="btn ghost speed-btn" data-speed="2">2×</button>
+            <button class="btn ghost speed-btn" data-speed="5">5×</button>
+            <button class="btn primary" id="btnSkip">跳至结算 ⏭</button>
+          </div>
+        </div>
+        <aside class="card live-panel">
+          <h3>实时数据</h3>
+          <div class="live-item"><small>库存</small><strong id="liveStock">100 杯</strong><div class="bar"><i id="stockBar"></i></div></div>
+          <div class="live-item"><small>已售</small><strong id="liveSold">0 杯</strong></div>
+          <div class="live-item"><small>营业额</small><strong id="liveRevenue">¥0</strong></div>
+          <div class="live-item"><small>到达批次</small><strong id="liveBatches">0 批</strong></div>
+          <div class="live-item danger"><small>未满足需求</small><strong id="liveUnmet">0 杯</strong></div>
+          <div class="live-item"><small>当日累计需求</small><strong id="liveDemand">0 杯</strong></div>
+          <div class="live-note" id="liveNote">顾客按指数间隔陆续到店…</div>
+        </aside>
+      </div>
+      <div class="chart-grid">
+        <div class="card chart-card"><h4>累计到达批次</h4><canvas id="chartArrivals" width="460" height="180"></canvas></div>
+        <div class="card chart-card"><h4>库存变化</h4><canvas id="chartStock" width="460" height="180"></canvas></div>
+        <div class="card chart-card"><h4>营业额</h4><canvas id="chartRevenue" width="460" height="180"></canvas></div>
+      </div>
+    </section>
+
+    <!-- 每日结算 -->
+    <section class="page" id="page-settle">
+      <div class="card settle-hero">
+        <div class="eyebrow" id="settleDayLabel">DAY 1 结算</div>
+        <h2 id="settleTitle">今日利润 ¥700</h2>
+        <p id="settleStory">实际到店需求 95 杯，你准备了 100 杯。</p>
+        <div class="settle-metrics" id="settleMetrics"></div>
+      </div>
+      <div class="settle-grid">
+        <div class="card">
+          <h3>🔁 同一批订单，试算其他备货量</h3>
+          <p class="muted small">实际需求 D 固定不变，只改变 C，看看利润怎样变化。</p>
+          <div class="slider-head"><label for="trySlider">试算备货量</label><output id="tryOut">100 杯</output></div>
+          <input type="range" id="trySlider" min="0" max="250" step="1" value="100">
+          <div class="try-result" id="tryResult"></div>
+          <canvas id="chartProfit" width="640" height="240"></canvas>
+          <p class="small muted" id="optimalHint"></p>
+        </div>
+        <aside class="card">
+          <h3>🎯 预测 vs 实际</h3>
+          <div id="forecastCompare" class="forecast-compare"></div>
+          <h3>📊 理论对照</h3>
+          <div id="settleTheory" class="theory-table"></div>
+          <button class="btn primary wide" id="btnNextDay">继续下一天 →</button>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 概率实验室 -->
+    <section class="page" id="page-lab">
+      <div class="card lab-intro"><div><h2>🔬 概率实验室</h2><p>四组可重复的实验，把理论分布和模拟结果放在一起对照。所有随机数都由固定种子生成，可以复现。</p></div><div class="seed-box"><label>随机种子 <input type="number" id="seedInput" value="20261219"></label><button class="btn tiny ghost" id="btnRandomSeed">换一个</button></div></div>
+      <div class="lab-tabs">
+        <button class="lab-tab active" data-exp="1">实验一 · 观察客流</button>
+        <button class="lab-tab" data-exp="2">实验二 · 改变窗口</button>
+        <button class="lab-tab" data-exp="3">实验三 · 比较批量</button>
+        <button class="lab-tab" data-exp="4">实验四 · 选择库存</button>
+      </div>
+
+      <div class="card lab-panel" id="exp1">
+        <h3>实验一：到达过程与指数间隔</h3>
+        <p class="muted">把 λ 设为 5、10、15 批/小时，观察累计到达路径如何围绕理论均值线波动；相邻到达间隔的直方图应与指数密度曲线吻合。</p>
+        <div class="control-row"><label>到达率 λ（批/小时）<select id="exp1Lambda"><option>5</option><option selected>10</option><option>15</option></select></label><label>模拟营业时长<select id="exp1Hours"><option>2</option><option selected>10</option></select></label><button class="btn primary" id="btnExp1">运行实验</button></div>
+        <div class="lab-charts"><canvas id="exp1Path" width="620" height="260"></canvas><canvas id="exp1Interval" width="620" height="260"></canvas></div>
+        <div id="exp1Stats" class="lab-stats"></div>
+      </div>
+
+      <div class="card lab-panel" id="exp2" hidden>
+        <h3>实验二：窗口长度怎样影响波动</h3>
+        <p class="muted">取 0.5、1、2、5、10 小时窗口，记录理论与经验均值、方差及超载率。先固定容量，再按各窗口平均需求调整容量。</p>
+        <div class="control-row"><label>客流模型<select id="exp2Mode"><option value="single">每批 1 杯</option><option value="pair">每批 2 杯</option><option value="mixed">每批 1 或 3 杯</option></select></label><label>固定容量<select id="exp2Cap"><option>10</option><option selected>20</option><option>50</option></select></label><button class="btn primary" id="btnExp2">运行实验</button></div>
+        <div id="exp2Table" class="table-wrap"></div>
+        <div class="lab-charts"><canvas id="exp2Chart" width="620" height="260"></canvas></div>
+      </div>
+
+      <div class="card lab-panel" id="exp3" hidden>
+        <h3>实验三：同均值下的批量到达对照</h3>
+        <p class="muted">日均需求固定 100 杯，三种购买方式各模拟 10,000 天。比较需求频数分布与缺货概率曲线，检验"均值 + 2 倍标准差"（120 杯）是否可靠。</p>
+        <div class="control-row"><label>模拟天数<select id="exp3Days"><option selected>10000</option><option>2000</option></select></label><button class="btn primary" id="btnExp3">运行实验</button><button class="btn ghost" id="btnExp3Csv">导出 CSV</button></div>
+        <div class="lab-charts"><canvas id="exp3Hist" width="620" height="270"></canvas><canvas id="exp3Curve" width="620" height="270"></canvas></div>
+        <div id="exp3Table" class="lab-stats"></div>
+      </div>
+
+      <div class="card lab-panel" id="exp4" hidden>
+        <h3>实验四：利润最大 ≠ 风险最低</h3>
+        <p class="muted">对每种模型复用同一组模拟需求，遍历备货量 0–250 杯：分别找出平均利润最高的 C，和缺货率不超过 5% 的最小 C。</p>
+        <div class="control-row"><label>客流模型<select id="exp4Mode"><option value="single">单人购买</option><option value="pair">固定双人</option><option value="mixed">随机团购</option></select></label><label>模拟天数<select id="exp4Days"><option selected>10000</option><option>3000</option></select></label><button class="btn primary" id="btnExp4">运行实验</button><button class="btn ghost" id="btnExp4Csv">导出 CSV</button></div>
+        <canvas id="exp4Chart" width="900" height="300"></canvas>
+        <div id="exp4Stats" class="lab-stats"></div>
+      </div>
+    </section>
+
+    <!-- 概率小课堂 -->
+    <section class="page" id="page-class">
+      <div class="card class-hero"><div class="eyebrow">LEARNING NOTES</div><h2>概率小课堂</h2><p>把游戏背后的数学讲清楚：泊松计数、指数间隔、复合泊松与尾概率。</p></div>
+      <div class="class-grid">
+        <article class="card concept"><span class="concept-icon">①</span><h3>泊松计数： arrivals 的个数</h3><p>在到达率恒定、不同时段到达相互独立的假设下，长度为 Δ 小时的窗口内到达批次数 M 服从泊松分布：</p><div class="formula">M ~ Poisson(λΔ),　P(M = m) = e<sup>−λΔ</sup> (λΔ)<sup>m</sup> / m!</div><p>均值和方差都等于 λΔ。λ=10 批/小时、Δ=10 小时时，平均到达 100 批。</p></article>
+        <article class="card concept"><span class="concept-icon">②</span><h3>指数间隔：顾客什么时候来</h3><p>泊松过程的相邻到达间隔 T 服从指数分布。用均匀随机数 U ~ Uniform(0,1) 可以生成 T：</p><div class="formula">T = −ln(U) / λ　（小时）</div><p>λ = 10 时平均间隔 1/λ = 0.1 小时 = 6 分钟。游戏的营业动画就是按这个公式逐单生成的。</p></article>
+        <article class="card concept"><span class="concept-icon">③</span><h3>小窗口手算：6 分钟里会发生什么</h3><p>取 Δ = 0.1 小时，λΔ = 1，每批买 1 杯，则 D = M：</p><div class="formula">P(D=0) = P(D=1) = 1/e ≈ 36.79%<br>P(D≥2) = 1 − 2/e ≈ 26.42%</div><p>只备 1 杯，仍有约四分之一的概率接不住第二位顾客——均值小的时候，尾部风险并不小。</p></article>
+        <article class="card concept"><span class="concept-icon">④</span><h3>复合泊松：结伴购买改变方差</h3><p>每批购买量 K 独立同分布，且与到达过程独立，则总需求 D = ΣK<sub>i</sub>。由全期望公式与全方差公式：</p><div class="formula">E(D) = λΔ · E(K)　　Var(D) = λΔ · E(K²)</div><p>三种模型日均需求都是 100 杯，方差却是 100、200、250 杯²。方差越大，需求越容易走极端。</p></article>
+      </div>
+
+      <div class="card theory-card">
+        <h3>📈 三种客流模型的理论对照（营业 10 小时）</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>购买方式</th><th>日均批次</th><th>E(K²)</th><th>均值（杯）</th><th>方差（杯²）</th></tr></thead>
+          <tbody><tr><td>每批 1 杯</td><td>100</td><td>1</td><td>100</td><td>100</td></tr><tr><td>每批 2 杯</td><td>50</td><td>4</td><td>100</td><td>200</td></tr><tr><td>每批 1 或 3 杯，各半</td><td>50</td><td>5</td><td>100</td><td>250</td></tr></tbody>
+        </table></div>
+        <h3>📉 理论缺货概率 P(D &gt; C)</h3>
+        <div class="table-wrap" id="classTailTable"></div>
+        <div class="insight">
+          <strong>同均值成簇反例：</strong>按"均值 + 2 倍标准差"备 120 杯，单人模式缺货概率 2.27%（达标），固定双人模式却是 7.22%（超标）。若要求缺货率不超过 5%，两种模型的理论最低备货量分别是 <b>117 杯</b> 和 <b>124 杯</b>。注意：方差更大并不意味着每个库存水平的缺货概率都更高——备 100 杯时，单人模式 47.34% 反而高于双人模式 46.25%。
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer"><span>🍵 概率茶铺</span><span>概率论与随机过程 PBL · 泊松过程 / 复合泊松 / 风险决策</span><span>离线可运行 · 数据保存在本机浏览器</span></footer>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="js/prob.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/lab.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
