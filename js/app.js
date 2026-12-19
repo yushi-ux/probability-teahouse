@@ -4,7 +4,7 @@
   const P = global.Prob, C = global.Charts;
   const $ = id => document.getElementById(id);
   const SAVE_KEY = 'probteahouse.save.v1';
-  const BASE_MS = 30000; // 1 倍速下一个营业日约 30 秒
+  const BASE_MS = 75000; // 1 倍速下一个营业日约 75 秒（放慢节奏，便于看清每位顾客的动画）
   const state = {
     day: 1, cash: P.START_CASH, history: [], runSeed: 20261219,
     current: null, anim: null
@@ -174,8 +174,9 @@
 
   // 每位顾客是一段有时长的动画：入场 → 走向柜台 → 气泡 → 制作/售罄 → 结果 → 离开
   // 全部由营业分钟驱动，暂停/倍速自然生效；动画结束后才真正结算该顾客
-  const WALK_IN = 1.1, WAIT = 1.5, MAKE = 1.2, RESULT = 0.9, WALK_OUT = 1.1;
-  const CUSTOMER_LIFE = WALK_IN + WAIT + MAKE + RESULT + WALK_OUT; // 约 5.8 营业分钟
+  // 阶段时长单位为营业分钟；1 倍速下 1 营业分钟 = 125ms，生命周期约 20 分钟 ≈ 2.5 秒
+  const WALK_IN = 4, WAIT = 5, MAKE = 5, RESULT = 3, WALK_OUT = 3;
+  const CUSTOMER_LIFE = WALK_IN + WAIT + MAKE + RESULT + WALK_OUT; // 约 20 营业分钟
 
   function processUntil(minute) {
     const a = state.anim, arr = state.current.orders.arrivals;
@@ -437,11 +438,19 @@
     const orders = cur.orders;
     processUntil(600);
     const result = P.settle(cur.stock, orders.D);
+    // 跳至结算时，末尾顾客动画可能未完成；直接用订单数据精确计算流失人数，
+    // 保证"即使库存耗尽也继续记录每位顾客"的统计不受动画播放进度影响。
+    let remain = cur.stock, lost = 0;
+    orders.arrivals.forEach(o => {
+      const s = Math.min(o.k, remain);
+      remain -= s;
+      if (s === 0) lost++;
+    });
     state.cash += result.revenue;
     const record = Object.assign({}, result, {
       day: cur.day, mode: cur.mode, lambda: cur.lambda,
       forecast: cur.forecast, seed: orders.seed,
-      batches: a.batches, lost: a.lost,
+      batches: orders.arrivals.length, lost: lost,
       theoretical: P.theoreticalTail(cur.stock, cur.lambda, 10, cur.mode)
     });
     state.history.push(record);
