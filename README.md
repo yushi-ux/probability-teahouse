@@ -4,7 +4,11 @@
 
 ## 在线试玩
 
-项目可发布为静态网页，直接访问分享链接即可游玩；源码在本仓库，也可本地离线运行。
+直接打开 GitHub Pages 链接即可游玩（只读，访问者无法修改本仓库）：
+
+**https://yushi-ux.github.io/probability-teahouse/**
+
+也可把本仓库下载到本地，双击 `index.html` 离线运行。
 
 ## 本地运行
 
