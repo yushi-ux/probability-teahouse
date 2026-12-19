@@ -145,8 +145,8 @@
     const cur = state.current;
     state.anim = {
       elapsed: 0, last: 0, speed: 1, paused: false, idx: 0,
-      sold: 0, stock: cur.stock, revenue: 0, unmet: 0, demand: 0, batches: 0,
-      history: [[0, 0, cur.stock, 0]], recent: [], raf: 0
+      sold: 0, stock: cur.stock, revenue: 0, unmet: 0, demand: 0, batches: 0, lost: 0,
+      history: [[0, 0, cur.stock, 0]], recent: [], customers: [], raf: 0
     };
     document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b.dataset.speed === '1'));
     $('btnPause').textContent = '⏸ 暂停';
@@ -172,16 +172,51 @@
     });
   }
 
+  // 每位顾客是一段有时长的动画：入场 → 走向柜台 → 气泡 → 制作/售罄 → 结果 → 离开
+  // 全部由营业分钟驱动，暂停/倍速自然生效；动画结束后才真正结算该顾客
+  const WALK_IN = 1.1, WAIT = 1.5, MAKE = 1.2, RESULT = 0.9, WALK_OUT = 1.1;
+  const CUSTOMER_LIFE = WALK_IN + WAIT + MAKE + RESULT + WALK_OUT; // 约 5.8 营业分钟
+
   function processUntil(minute) {
     const a = state.anim, arr = state.current.orders.arrivals;
     while (a.idx < arr.length && arr[a.idx].minute <= minute) {
       const order = arr[a.idx++];
       const need = order.k;
+      // 关键：即使库存耗尽也继续生成顾客，并按"到达那一刻"的库存记录结果，
+      // 用于统计当天真实需求 D 与缺货程度；动画只是回放这个过程。
       const sold = Math.min(need, a.stock);
-      a.stock -= sold; a.sold += sold; a.revenue += sold * P.PRICE;
-      a.unmet += need - sold; a.demand += need; a.batches++;
-      a.recent.push({ minute, k: need, sold });
-      if (a.recent.length > 5) a.recent.shift();
+      a.stock -= sold;
+      a.demand += need;
+      a.batches++;
+      const customer = {
+        id: a.batches,
+        start: order.minute,   // 入场时刻（营业分钟）
+        need, sold,
+        unmet: need - sold,
+        color: ['#7FB069', '#E5A93B', '#6FA8C7', '#D97757', '#B08BB0'][(a.batches - 1) % 5],
+        settled: false
+      };
+      a.customers.push(customer);
+      if (a.recent.length >= 6) a.recent.shift();
+      a.recent.push(customer);
+    }
+    // 动画走到"结果"阶段时结算收益/流失，保证金币动画和结算同步
+    for (const c of a.customers) {
+      if (c.settled) continue;
+      const age = minute - c.start;
+      if (age >= WALK_IN + WAIT + MAKE) {
+        c.settled = true;
+        a.sold += c.sold;
+        a.revenue += c.sold * P.PRICE;
+        a.unmet += c.unmet;
+        if (c.sold === 0) a.lost++;   // 完全没买到 → 流失顾客 +1
+      }
+    }
+    // 只保留仍在动画中的顾客，避免数组无限增长
+    a.customers = a.customers.filter(c => minute - c.start < CUSTOMER_LIFE + 0.2);
+    // 阶梯图按结算后的累计值记录
+    const last = a.history[a.history.length - 1];
+    if (!last || minute - last[0] >= 3) {
       a.history.push([minute, a.batches, a.stock, a.revenue]);
     }
   }
@@ -196,13 +231,20 @@
     $('liveRevenue').textContent = money(a.revenue);
     $('liveBatches').textContent = a.batches + ' 批';
     $('liveUnmet').textContent = a.unmet + ' 杯';
+    $('liveLost').textContent = a.lost + ' 位';
     $('liveDemand').textContent = a.demand + ' 杯';
     $('stockBar').style.width = (a.stock / Math.max(1, state.current.stock) * 100) + '%';
     if (a.recent.length) {
       const r = a.recent[a.recent.length - 1];
-      $('liveNote').textContent = r.sold === r.k
-        ? `第 ${a.batches} 批顾客到店，买走 ${r.k} 杯。`
-        : `第 ${a.batches} 批顾客想买 ${r.k} 杯，只剩 ${r.sold} 杯，未满足 ${r.k - r.sold} 杯。`;
+      const age = minute - r.start;
+      let stage;
+      if (age < WALK_IN) stage = '正从校园道路走向茶铺…';
+      else if (age < WALK_IN + WAIT) stage = `想要 ${r.need} 杯，正在点单。`;
+      else if (age < WALK_IN + WAIT + MAKE) stage = r.sold > 0 ? '店员正在制作奶茶…' : '查看库存中…';
+      else if (r.sold === 0) stage = `售罄！这位顾客没买到，失望离开（流失 +1）。`;
+      else if (r.unmet > 0) stage = `交付 ${r.sold} 杯，还差 ${r.unmet} 杯未满足。`;
+      else stage = `完成 ${r.sold} 杯，金币入账 ¥${r.sold * P.PRICE}。`;
+      $('liveNote').textContent = `第 ${r.id} 批顾客：${stage}`;
     }
   }
 
@@ -221,14 +263,52 @@
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
     if (fill) { ctx.fillStyle = fill; ctx.fill(); }
   }
-  function drawPerson(ctx, x, y, color, scale) {
+  function drawPerson(ctx, x, y, color, scale, mood) {
     ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
+    // 腿（走路时摆动）
+    const walk = mood === 'walk' ? Math.sin(Date.now() / 70) * 5 : 0;
+    ctx.strokeStyle = '#5E4632'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-5, 20); ctx.lineTo(-6 + walk, 38); ctx.moveTo(5, 20); ctx.lineTo(6 - walk, 38); ctx.stroke();
+    // 头发与头
     ctx.fillStyle = '#4A382C'; ctx.beginPath(); ctx.arc(0, -38, 13, Math.PI, 0); ctx.fill();
     ctx.fillStyle = '#F6D2B4'; ctx.beginPath(); ctx.arc(0, -28, 12, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#4A382C'; ctx.fillRect(-4, -31, 2, 2); ctx.fillRect(3, -31, 2, 2);
-    ctx.fillStyle = color; roundRect(ctx, -13, -14, 26, 34, 8, color);
-    ctx.strokeStyle = '#F6D2B4'; ctx.lineWidth = 5; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(-11, -6); ctx.lineTo(-18, 8); ctx.moveTo(11, -6); ctx.lineTo(18, 8); ctx.stroke();
+    ctx.fillStyle = '#4A382C';
+    if (mood === 'sad') {
+      // 失望：八字眉 + 下垂眼 + 撇嘴
+      ctx.fillRect(-7, -32, 4, 1.5); ctx.fillRect(3, -32, 4, 1.5);
+      ctx.fillRect(-5, -29, 2, 2); ctx.fillRect(3, -29, 2, 2);
+      ctx.beginPath(); ctx.arc(0, -22, 4, Math.PI * 1.15, Math.PI * 1.85); ctx.strokeStyle = '#4A382C'; ctx.lineWidth = 1.5; ctx.stroke();
+    } else {
+      ctx.fillRect(-5, -30, 2, 2); ctx.fillRect(3, -30, 2, 2);
+      if (mood === 'happy') { ctx.beginPath(); ctx.arc(0, -25, 4, 0.15 * Math.PI, 0.85 * Math.PI); ctx.strokeStyle = '#4A382C'; ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
+    // 身体
+    ctx.fillStyle = color; roundRect(ctx, -13, -14, 26, 36, 8, color);
+    ctx.strokeStyle = '#F6D2B4'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(-11, -6); ctx.lineTo(-18, 8 + walk); ctx.moveTo(11, -6); ctx.lineTo(18, 8 - walk); ctx.stroke();
+    ctx.restore();
+  }
+
+  // 气泡：文字 + 小尾巴
+  function drawBubble(ctx, x, y, text, color, w) {
+    w = w || (ctx.measureText(text).width + 30);
+    ctx.font = 'bold 13px "PingFang SC",sans-serif';
+    roundRect(ctx, x - w / 2, y - 16, w, 30, 13, '#FFFDF8');
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - 6, y + 14); ctx.lineTo(x, y + 22); ctx.lineTo(x + 6, y + 14); ctx.fillStyle = '#FFFDF8'; ctx.fill();
+    ctx.strokeStyle = color; ctx.beginPath(); ctx.moveTo(x - 6, y + 14); ctx.lineTo(x, y + 22); ctx.lineTo(x + 6, y + 14); ctx.stroke();
+    ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y);
+  }
+
+  // 金币飘字
+  function drawCoinPop(ctx, x, y, text, progress) {
+    ctx.save(); ctx.globalAlpha = Math.max(0, 1 - progress);
+    ctx.fillStyle = '#E5A93B'; ctx.beginPath(); ctx.arc(x, y - progress * 46, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#B8862A'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#FFF8EC'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('¥', x, y - progress * 46);
+    ctx.fillStyle = '#5C8A4A'; ctx.font = 'bold 15px "PingFang SC",sans-serif';
+    ctx.fillText(text, x + 34, y - progress * 46);
     ctx.restore();
   }
   function drawScene(minute) {
@@ -264,21 +344,82 @@
     ctx.fillText('今日备货 ' + state.current.stock + ' 杯', 80, 332);
     ctx.textAlign = 'right'; ctx.fillText('已售 ' + a.sold + ' 杯  ·  未满足 ' + a.unmet + ' 杯', 820, 332);
     // 绿植
-    ctx.font = '42px serif'; ctx.fillText('🌿', 28, 300); ctx.fillText('🪴', 850, 300);
-    // 顾客与气泡
-    const colors = ['#7FB069', '#E5A93B', '#6FA8C7', '#D97757', '#B08BB0'];
-    a.recent.forEach((r, i) => {
-      const x = 170 + i * 135, y = 310;
-      const age = minute - r.minute;
-      ctx.globalAlpha = Math.max(.35, 1 - age / 2);
-      drawPerson(ctx, x, y, colors[i % colors.length], 1.15);
-      const text = r.sold === r.k ? '+' + r.k + ' 杯' : r.sold + ' 杯 / 缺' + (r.k - r.sold);
-      ctx.font = 'bold 14px "PingFang SC",sans-serif';
-      const tw = ctx.measureText(text).width + 22;
-      roundRect(ctx, x - tw / 2, y - 96, tw, 30, 12, '#FFFDF8');
-      ctx.strokeStyle = '#C9DDB9'; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = r.sold === r.k ? '#5C8A4A' : '#D97757'; ctx.textAlign = 'center'; ctx.fillText(text, x, y - 75);
-      ctx.globalAlpha = 1;
+    ctx.font = '42px serif'; ctx.textAlign = 'center'; ctx.fillText('🌿', 28, 300); ctx.fillText('🪴', 850, 300);
+
+    // 店员：柜台后有顾客处于"制作"阶段时摇杯
+    const making = a.customers.find(c => { const age = minute - c.start; return c.sold > 0 && age >= WALK_IN + WAIT && age < WALK_IN + WAIT + MAKE; });
+    const clerkX = 450, clerkY = 292;
+    ctx.save();
+    ctx.fillStyle = '#F2E2CC'; ctx.beginPath(); ctx.arc(clerkX, clerkY - 40, 13, 0, Math.PI * 2); ctx.fill(); // 帽子
+    ctx.fillStyle = '#F6D2B4'; ctx.beginPath(); ctx.arc(clerkX, clerkY - 26, 11, 0, Math.PI * 2); ctx.fill(); // 脸
+    ctx.fillStyle = '#4A382C'; ctx.fillRect(clerkX - 5, clerkY - 28, 2, 2); ctx.fillRect(clerkX + 3, clerkY - 28, 2, 2);
+    ctx.fillStyle = '#7FB069'; roundRect(ctx, clerkX - 12, clerkY - 14, 24, 30, 7, '#7FB069'); // 围裙
+    if (making) {
+      const shake = Math.sin(Date.now() / 60) * 6;
+      ctx.strokeStyle = '#F6D2B4'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(clerkX - 10, clerkY - 6); ctx.lineTo(clerkX - 16 + shake, clerkY - 20);
+      ctx.moveTo(clerkX + 10, clerkY - 6); ctx.lineTo(clerkX + 16 + shake, clerkY - 20); ctx.stroke();
+      ctx.fillStyle = '#F3E2CE'; roundRect(ctx, clerkX - 8 + shake, clerkY - 28, 16, 16, 4, '#F3E2CE'); // 杯子
+      ctx.font = 'bold 11px "PingFang SC",sans-serif'; ctx.fillStyle = '#8B5E3C'; ctx.textAlign = 'center';
+      ctx.fillText('制作中…', clerkX, clerkY + 28);
+    }
+    ctx.restore();
+
+    // 顾客动画：按阶段从校园道路走向柜台 → 点单气泡 → 结果 → 离开
+    const roadY = 300;
+    a.customers.forEach((c) => {
+      const age = minute - c.start;
+      if (age < 0 || age > CUSTOMER_LIFE) return;
+      // 排队错位：每位顾客站在不同 x，避免重叠
+      const slot = (c.id - 1) % 5;
+      const counterX = 200 + slot * 120;
+      let x, mood = 'normal', bubble = null, coin = null, soldOut = null, sad = null;
+      const t1 = WALK_IN, t2 = t1 + WAIT, t3 = t2 + MAKE, t4 = t3 + RESULT;
+      if (age < t1) {
+        // 1. 从校园道路走向奶茶店
+        const p = age / t1;
+        x = 880 - p * (880 - counterX);
+        mood = 'walk';
+        bubble = '走向茶铺…';
+      } else if (age < t2) {
+        // 2. 头顶出现需求气泡
+        x = counterX;
+        bubble = '要 ' + c.need + ' 杯 🧋';
+      } else if (age < t3) {
+        // 3. 店员制作 / 查库存
+        x = counterX;
+        bubble = c.sold > 0 ? '制作中…' : '查库存…';
+      } else if (age < t4) {
+        // 4/5. 获得奶茶 + 金币动画；缺货则售罄 + 失望
+        x = counterX;
+        if (c.sold > 0) {
+          mood = 'happy';
+          bubble = c.unmet > 0 ? '得到 ' + c.sold + ' 杯' : '谢谢！';
+          coin = { text: '+' + c.sold * P.PRICE, progress: (age - t3) / RESULT };
+          if (c.unmet > 0) sad = '还差 ' + c.unmet + ' 杯';
+        } else {
+          mood = 'sad';
+          soldOut = true;
+          sad = '😞';
+        }
+      } else {
+        // 6/离开. 顾客离开，流失顾客在此飘字提示
+        const p = (age - t4) / WALK_OUT;
+        x = counterX + p * (880 - counterX);
+        if (c.sold === 0) { mood = 'sad'; sad = '流失 +1'; }
+      }
+      drawPerson(ctx, x, roadY, c.color, 1.05, mood);
+      if (bubble) drawBubble(ctx, x, roadY - 92, bubble, c.sold === 0 && age >= t3 ? '#D97757' : '#5C8A4A');
+      if (coin) drawCoinPop(ctx, x, roadY - 128, coin.text, coin.progress);
+      if (soldOut) {
+        roundRect(ctx, x - 32, roadY - 132, 64, 26, 8, '#D97757');
+        ctx.fillStyle = '#FFF8EC'; ctx.font = 'bold 13px "PingFang SC",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('售罄!', x, roadY - 119);
+      }
+      if (sad && !coin) {
+        ctx.font = 'bold 14px "PingFang SC",sans-serif'; ctx.fillStyle = '#D97757'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(sad, x, roadY - 60);
+      }
     });
     // 时间进度
     ctx.fillStyle = 'rgba(139,94,60,.18)'; roundRect(ctx, 80, 375, 740, 16, 8, 'rgba(139,94,60,.18)');
@@ -300,6 +441,7 @@
     const record = Object.assign({}, result, {
       day: cur.day, mode: cur.mode, lambda: cur.lambda,
       forecast: cur.forecast, seed: orders.seed,
+      batches: a.batches, lost: a.lost,
       theoretical: P.theoreticalTail(cur.stock, cur.lambda, 10, cur.mode)
     });
     state.history.push(record);
@@ -316,7 +458,7 @@
       (r.shortage ? `缺货了：${r.unmet} 杯需求没有被满足。` : r.left ? `恰好全部售罄还有 ${r.left} 杯原料报废。` : '恰好售罄，一杯不多一杯不少。');
     $('settleMetrics').innerHTML = [
       ['销量', r.sold + ' 杯'], ['剩余报废', r.left + ' 杯'], ['未满足需求', r.unmet + ' 杯'],
-      ['销售收入', money(r.revenue)], ['原料成本', money(r.cost)], ['是否缺货', r.shortage ? '是 ⚠️' : '否 ✓']
+      ['流失顾客', (r.lost || 0) + ' 位'], ['销售收入', money(r.revenue)], ['是否缺货', r.shortage ? '是 ⚠️' : '否 ✓']
     ].map((m, i) => `<div class="metric ${i === 2 && r.unmet > 0 ? 'hot' : ''}"><small>${m[0]}</small><strong>${m[1]}</strong></div>`).join('');
 
     const slider = $('trySlider');
